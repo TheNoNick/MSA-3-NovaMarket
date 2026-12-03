@@ -1,0 +1,89 @@
+@startuml C2_Container_NovaMarket
+!pragma layout smetana
+!include <C4/C4_Container>
+
+title C2. NovaMarket — контейнерная диаграмма
+
+LAYOUT_TOP_DOWN()
+HIDE_STEREOTYPE()
+skinparam ranksep 90
+skinparam nodesep 50
+
+Person(buyer, "Покупатель", "Просматривает каталог, оформляет и оплачивает заказы, отслеживает статус заказа")
+Person(seller, "Продавец", "Получает уведомления о новых заказах, следит за статусами заказов")
+
+System_Ext(pay_gw, "Платёжный шлюз", "Приём платежей, автосписание с привязанной карты, возвраты")
+System_Ext(logistics, "Логистический провайдер", "Приём заявок на доставку, трек-номера")
+System_Ext(push, "Push-провайдер", "Доставка push-уведомлений на мобильные устройства")
+
+System_Boundary(nova, "NovaMarket") {
+  Container(mobile, "Мобильное приложение", "iOS, Android", "Клиентский канал покупателя и продавца")
+  Container(gateway, "API Gateway", "NGINX", "Единая точка входа: маршрутизация запросов клиентов и вебхуков внешних систем")
+
+  Container(catalog, "Сервис каталога", "PHP, Symfony, PostgreSQL", "Товары, цены, наличие, категории, фильтрация, карточка товара, отзывы")
+  Container(cart, "Сервис корзины", "PHP, Symfony, Redis", "Корзина покупателя до оформления заказа")
+  Container(order, "Сервис заказов", "PHP, Symfony, PostgreSQL", "Оформление заказа, статусы и детали заказа для покупателя и продавца")
+  Container(inventory, "Сервис склада", "PHP, Symfony, PostgreSQL", "Остатки товаров, резервирование, снятие резерва, списание при передаче в доставку")
+  Container(payment, "Сервис платежей", "PHP, Symfony, PostgreSQL", "Оплата заказа, автосписание с привязанной карты, возвраты")
+  Container(delivery, "Сервис доставки", "PHP, Symfony, PostgreSQL", "Заявки на доставку, трек-номера, статусы доставки")
+  Container(notification, "Сервис уведомлений", "PHP, Symfony, PostgreSQL", "Уведомления покупателю и продавцу")
+
+  Boundary(kafka, "Apache Kafka") {
+    ContainerQueue(t_order, "order.events", "Kafka topic", "OrderCreated\nOrderCancelled")
+    ContainerQueue(t_inventory, "inventory.events", "Kafka topic", "StockReserved\nStockReservationFailed\nStockReleased\nStockLevelChanged")
+    ContainerQueue(t_payment, "payment.events", "Kafka topic", "PaymentInitiated\nPaymentSucceeded\nPaymentFailed\nPaymentExpired\nRefundSucceeded\nRefundFailed")
+    ContainerQueue(t_delivery, "delivery.events", "Kafka topic", "ShipmentCreated\nShipmentCreationFailed\nShipmentHandedOver\nShipmentDelivered")
+  }
+
+  Container(egress, "Прокси внешних вызовов", "NGINX", "Исходящие запросы к внешним системам")
+}
+
+' ===== Синхронные взаимодействия =====
+Rel(buyer, mobile, "Использует")
+Rel(seller, mobile, "Использует")
+Rel(mobile, gateway, "Запросы к API", "HTTPS/JSON")
+Rel(mobile, pay_gw, "Страница оплаты", "HTTPS")
+
+Rel(gateway, catalog, "Каталог, карточка товара", "HTTP/JSON")
+Rel(gateway, cart, "Корзина", "HTTP/JSON")
+Rel(gateway, order, "Оформление заказа, статус заказа", "HTTP/JSON")
+Rel(gateway, payment, "Вебхуки платёжного шлюза", "HTTP/JSON")
+Rel(gateway, delivery, "Вебхуки логистического провайдера", "HTTP/JSON")
+
+Rel(order, cart, "Состав корзины при оформлении", "HTTP/JSON")
+Rel(cart, catalog, "Актуальные цены и наличие", "HTTP/JSON")
+
+Rel(payment, egress, "Платежи, возвраты", "HTTPS")
+Rel(delivery, egress, "Заявки на доставку", "HTTPS")
+Rel(notification, egress, "Push-уведомления", "HTTPS")
+Rel(egress, pay_gw, "Проксирует", "HTTPS")
+Rel(egress, logistics, "Проксирует", "HTTPS")
+Rel(egress, push, "Проксирует", "HTTPS")
+Rel(pay_gw, gateway, "Вебхуки о статусе платежа", "HTTPS")
+Rel(logistics, gateway, "Вебхуки о статусе доставки", "HTTPS")
+
+' ===== События: публикация =====
+Rel(order, t_order, "Публикует:\nOrderCreated,\nOrderCancelled", "kafka")
+Rel(inventory, t_inventory, "Публикует:\nStockReserved,\nStockReservationFailed,\nStockReleased,\nStockLevelChanged", "kafka")
+Rel(payment, t_payment, "Публикует:\nPaymentInitiated,\nPaymentSucceeded,\nPaymentFailed,\nPaymentExpired,\nRefundSucceeded,\nRefundFailed", "kafka")
+Rel(delivery, t_delivery, "Публикует:\nShipmentCreated,\nShipmentCreationFailed,\nShipmentHandedOver,\nShipmentDelivered", "kafka")
+
+' ===== События: потребление =====
+Rel(inventory, t_order, "Потребляет:\nOrderCreated,\nOrderCancelled", "kafka")
+Rel(payment, t_order, "Потребляет:\nOrderCreated,\nOrderCancelled", "kafka")
+Rel(delivery, t_order, "Потребляет:\nOrderCreated,\nOrderCancelled", "kafka")
+Rel(cart, t_order, "Потребляет:\nOrderCreated", "kafka")
+Rel(notification, t_order, "Потребляет:\nOrderCancelled", "kafka")
+Rel(order, t_inventory, "Потребляет:\nStockReserved,\nStockReservationFailed,\nStockReleased", "kafka")
+Rel(payment, t_inventory, "Потребляет:\nStockReserved", "kafka")
+Rel(catalog, t_inventory, "Потребляет:\nStockLevelChanged", "kafka")
+Rel(order, t_payment, "Потребляет:\nPaymentInitiated,\nPaymentSucceeded,\nPaymentFailed,\nPaymentExpired,\nRefundSucceeded,\nRefundFailed", "kafka")
+Rel(delivery, t_payment, "Потребляет:\nPaymentSucceeded", "kafka")
+Rel(notification, t_payment, "Потребляет:\nPaymentSucceeded,\nRefundSucceeded", "kafka")
+Rel(order, t_delivery, "Потребляет:\nShipmentCreated,\nShipmentHandedOver,\nShipmentDelivered", "kafka")
+Rel(payment, t_delivery, "Потребляет:\nShipmentCreationFailed", "kafka")
+Rel(inventory, t_delivery, "Потребляет:\nShipmentHandedOver", "kafka")
+Rel(notification, t_delivery, "Потребляет:\nShipmentCreated,\nShipmentHandedOver,\nShipmentDelivered", "kafka")
+
+Lay_D(t_payment, egress)
+@enduml

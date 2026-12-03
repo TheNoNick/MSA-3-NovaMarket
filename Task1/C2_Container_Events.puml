@@ -1,0 +1,52 @@
+@startuml C2_Container_Events
+!pragma layout smetana
+!include <C4/C4_Container>
+
+title C2. NovaMarket — взаимодействие микросервисов через события
+
+LAYOUT_TOP_DOWN()
+HIDE_STEREOTYPE()
+skinparam ranksep 110
+skinparam nodesep 60
+
+System_Boundary(nova, "NovaMarket") {
+  Container(order, "Сервис заказов", "PHP, Symfony, PostgreSQL", "Оформление заказа, статусы и детали заказа для покупателя и продавца")
+  Container(inventory, "Сервис склада", "PHP, Symfony, PostgreSQL", "Остатки товаров, резервирование, снятие резерва, списание при передаче в доставку")
+  Container(payment, "Сервис платежей", "PHP, Symfony, PostgreSQL", "Оплата заказа, автосписание с привязанной карты, возвраты")
+  Container(delivery, "Сервис доставки", "PHP, Symfony, PostgreSQL", "Заявки на доставку, трек-номера, статусы доставки")
+
+  Boundary(kafka, "Apache Kafka") {
+    ContainerQueue(t_order, "order.events", "Kafka topic", "OrderCreated\nOrderCancelled")
+    ContainerQueue(t_inventory, "inventory.events", "Kafka topic", "StockReserved\nStockReservationFailed\nStockReleased\nStockLevelChanged")
+    ContainerQueue(t_payment, "payment.events", "Kafka topic", "PaymentInitiated\nPaymentSucceeded\nPaymentFailed\nPaymentExpired\nRefundSucceeded\nRefundFailed")
+    ContainerQueue(t_delivery, "delivery.events", "Kafka topic", "ShipmentCreated\nShipmentCreationFailed\nShipmentHandedOver\nShipmentDelivered")
+  }
+
+  Container(cart, "Сервис корзины", "PHP, Symfony, Redis", "Корзина покупателя до оформления заказа")
+  Container(catalog, "Сервис каталога", "PHP, Symfony, PostgreSQL", "Товары, цены, наличие, категории, фильтрация, карточка товара, отзывы")
+  Container(notification, "Сервис уведомлений", "PHP, Symfony, PostgreSQL", "Уведомления покупателю и продавцу")
+}
+
+' ===== События: публикация =====
+Rel(order, t_order, "Публикует:\nOrderCreated,\nOrderCancelled", "kafka")
+Rel(inventory, t_inventory, "Публикует:\nStockReserved,\nStockReservationFailed,\nStockReleased,\nStockLevelChanged", "kafka")
+Rel(payment, t_payment, "Публикует:\nPaymentInitiated,\nPaymentSucceeded,\nPaymentFailed,\nPaymentExpired,\nRefundSucceeded,\nRefundFailed", "kafka")
+Rel(delivery, t_delivery, "Публикует:\nShipmentCreated,\nShipmentCreationFailed,\nShipmentHandedOver,\nShipmentDelivered", "kafka")
+
+' ===== События: потребление =====
+Rel(inventory, t_order, "Потребляет:\nOrderCreated,\nOrderCancelled", "kafka")
+Rel(payment, t_order, "Потребляет:\nOrderCreated,\nOrderCancelled", "kafka")
+Rel(delivery, t_order, "Потребляет:\nOrderCreated,\nOrderCancelled", "kafka")
+Rel_U(cart, t_order, "Потребляет:\nOrderCreated", "kafka")
+Rel_U(notification, t_order, "Потребляет:\nOrderCancelled", "kafka")
+Rel(order, t_inventory, "Потребляет:\nStockReserved,\nStockReservationFailed,\nStockReleased", "kafka")
+Rel(payment, t_inventory, "Потребляет:\nStockReserved", "kafka")
+Rel_U(catalog, t_inventory, "Потребляет:\nStockLevelChanged", "kafka")
+Rel(order, t_payment, "Потребляет:\nPaymentInitiated,\nPaymentSucceeded,\nPaymentFailed,\nPaymentExpired,\nRefundSucceeded,\nRefundFailed", "kafka")
+Rel(delivery, t_payment, "Потребляет:\nPaymentSucceeded", "kafka")
+Rel_U(notification, t_payment, "Потребляет:\nPaymentSucceeded,\nRefundSucceeded", "kafka")
+Rel(order, t_delivery, "Потребляет:\nShipmentCreated,\nShipmentHandedOver,\nShipmentDelivered", "kafka")
+Rel(payment, t_delivery, "Потребляет:\nShipmentCreationFailed", "kafka")
+Rel(inventory, t_delivery, "Потребляет:\nShipmentHandedOver", "kafka")
+Rel_U(notification, t_delivery, "Потребляет:\nShipmentCreated,\nShipmentHandedOver,\nShipmentDelivered", "kafka")
+@enduml

@@ -1,0 +1,17 @@
+# Helm values для prometheus-community/prometheus
+server:
+  global:
+    scrape_interval: 15s      # по умолчанию 1m — слишком редко для расчёта RPS
+    evaluation_interval: 15s
+  persistentVolume:
+    enabled: false            # учебный кластер, хранение метрик между перезапусками не нужно
+
+# Для задания нужен только Prometheus server
+alertmanager:
+  enabled: false
+prometheus-pushgateway:
+  enabled: false
+prometheus-node-exporter:
+  enabled: false
+kube-state-metrics:
+  enabled: false
